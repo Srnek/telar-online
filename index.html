@@ -1,0 +1,999 @@
+<!DOCTYPE html>
+<html lang="pt-BR" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Telar Online — Compartilhamento de Tela em Tempo Real</title>
+    <!-- Tailwind CSS via CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+                    },
+                    colors: {
+                        brand: {
+                            500: '#6366f1',
+                            600: '#4f46e5',
+                            700: '#4338ca',
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    <!-- Fonte Inter -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <!-- PeerJS via CDN -->
+    <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+    <style>
+        /* Animação sutil para indicador ao vivo */
+        @keyframes pulse-ring {
+            0% { transform: scale(0.8); opacity: 0.8; }
+            100% { transform: scale(2.2); opacity: 0; }
+        }
+        .live-dot::before {
+            content: '';
+            position: absolute;
+            inset: 0;
+            border-radius: 9999px;
+            background-color: #ef4444;
+            animation: pulse-ring 1.5s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
+        }
+        /* Estilo customizado para slider de volume */
+        input[type="range"] {
+            accent-color: #6366f1;
+        }
+        /* Garantir vídeo responsivo dentro do player */
+        video {
+            background-color: #09090b;
+        }
+    </style>
+</head>
+<body class="bg-zinc-950 text-zinc-100 font-sans min-h-screen flex flex-col antialiased selection:bg-brand-500/30 selection:text-brand-200">
+
+    <!-- Notificação Toast (substitui alert) -->
+    <div id="toast-container" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 max-w-sm w-full px-4 sm:px-0 pointer-events-none"></div>
+
+    <!-- Cabeçalho -->
+    <header class="border-b border-zinc-800/80 bg-zinc-950/80 backdrop-blur-md sticky top-0 z-40">
+        <div class="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
+            <div class="flex items-center gap-3">
+                <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-500 to-violet-600 flex items-center justify-center shadow-lg shadow-indigo-500/20">
+                    <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
+                    </svg>
+                </div>
+                <div>
+                    <h1 class="text-lg font-bold tracking-tight text-white leading-none">Telar <span class="text-indigo-400">Online</span></h1>
+                    <p class="text-[11px] text-zinc-400 mt-0.5">WebRTC P2P • Baixa Latência</p>
+                </div>
+            </div>
+
+            <!-- Indicador de conexão geral -->
+            <div id="global-status-badge" class="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-full bg-zinc-900 border border-zinc-800 text-xs font-medium text-zinc-300">
+                <span id="global-status-dot" class="w-2 h-2 rounded-full bg-emerald-500"></span>
+                <span id="global-status-text">Pronto para conectar</span>
+            </div>
+        </div>
+    </header>
+
+    <!-- Conteúdo Principal -->
+    <main class="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-8 sm:py-10 flex flex-col">
+
+        <!-- Seletor de Modos (Abas principais) -->
+        <div class="max-w-xl mx-auto w-full mb-8">
+            <div class="grid grid-cols-2 p-1.5 rounded-2xl bg-zinc-900 border border-zinc-800 shadow-inner">
+                <button id="tab-host" onclick="switchMode('host')" class="flex items-center justify-center gap-2 py-3 px-4 rounded-xl text-sm font-semibold transition-all duration-200 bg-indigo-600 text-white shadow-lg shadow-indigo-600/20">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
+                    </svg>
+                    Transmitir Tela
+                </button>
+                <button id="tab-viewer" onclick="switchMode('viewer')" class="flex items-center justify-center gap-2 py-3 px-4 rounded-xl text-sm font-semibold transition-all duration-200 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/50">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+                    </svg>
+                    Assistir Tela
+                </button>
+            </div>
+        </div>
+
+        <!-- ========================================== -->
+        <!-- MODO 1: TRANSMITIR TELA (HOST)             -->
+        <!-- ========================================== -->
+        <section id="panel-host" class="w-full space-y-6">
+
+            <!-- Orientação: o link só é público quando o próprio app está hospedado -->
+            <div id="public-hosting-notice" class="rounded-2xl bg-amber-500/10 border border-amber-500/30 p-4 text-sm text-amber-100">
+                <strong class="block text-amber-300 mb-1">Antes de compartilhar o link</strong>
+                Publique este arquivo em um endereço público com HTTPS. Um endereço <code>file://</code>, <code>localhost</code> ou da sua rede local não pode ser aberto por alguém de fora. Depois de publicar, abra o endereço hospedado, inicie a transmissão e use “Copiar Link Direto”.
+            </div>
+
+            <!-- Aviso de incompatibilidade Mobile / Navegador -->
+            <div id="host-unsupported-warning" class="hidden rounded-2xl bg-amber-500/10 border border-amber-500/30 p-4 sm:p-5 flex gap-3.5 items-start">
+                <div class="p-2 rounded-lg bg-amber-500/20 text-amber-400 shrink-0">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+                    </svg>
+                </div>
+                <div class="text-sm">
+                    <h3 class="font-semibold text-amber-300">Compartilhamento de tela não suportado neste navegador</h3>
+                    <p class="text-amber-200/80 mt-1 leading-relaxed">
+                        A API nativa <code class="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-200 text-xs">getDisplayMedia</code> geralmente não está disponível em navegadores móveis (iOS Safari e a maioria dos browsers Android).
+                        Para <strong>transmitir</strong>, use um computador com <strong>Google Chrome, Microsoft Edge ou Firefox</strong>. No celular, você pode usar normalmente o modo <strong>Assistir Tela</strong>!
+                    </p>
+                </div>
+            </div>
+
+            <!-- Aviso de bloqueio por Permissions Policy (Preview em iframe) -->
+            <div id="host-policy-warning" class="hidden rounded-2xl bg-indigo-500/10 border border-indigo-500/30 p-4 sm:p-5 flex flex-col sm:flex-row gap-3.5 items-start sm:items-center justify-between">
+                <div class="flex gap-3.5 items-start">
+                    <div class="p-2 rounded-lg bg-indigo-500/20 text-indigo-400 shrink-0">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                        </svg>
+                    </div>
+                    <div class="text-sm">
+                        <h3 class="font-semibold text-indigo-300">Captura de tela bloqueada pelo ambiente de pré-visualização (iframe)</h3>
+                        <p class="text-indigo-200/80 mt-1 leading-relaxed">
+                            O editor bloqueia a permissão <code class="px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-200 text-xs">display-capture</code> por segurança. Para transmitir sua tela, baixe o arquivo e abra-o em uma aba normal do navegador (ou hospede no GitHub Pages / Netlify / Vercel).
+                        </p>
+                    </div>
+                </div>
+                <button type="button" onclick="downloadHtmlFile()" class="shrink-0 py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold flex items-center gap-2 transition shadow-lg shadow-indigo-600/20">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                    </svg>
+                    Baixar index.html
+                </button>
+            </div>
+
+                    <!-- Seleção de Qualidade -->
+                    <div class="space-y-2">
+                        <label for="quality-select" class="block text-xs font-semibold uppercase tracking-wider text-zinc-400">Qualidade &amp; Taxa de Quadros</label>
+                        <select id="quality-select" class="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-4 py-3 text-sm text-zinc-100 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition">
+                            <option value="balanced" selected>Equilibrada — 720p • 30 fps (Recomendado)</option>
+                            <option value="high">Alta Nitidez — 1080p • 30 fps</option>
+                            <option value="smooth">Fluida — 720p • 60 fps (Jogos/Vídeos)</option>
+                            <option value="low">Economia de Dados — 480p • 24 fps</option>
+                        </select>
+                    </div>
+
+                    <!-- Opção de Áudio -->
+                    <label class="flex items-center justify-between p-3.5 rounded-xl bg-zinc-950 border border-zinc-800 cursor-pointer hover:border-zinc-700 transition">
+                        <div class="flex items-center gap-3">
+                            <div class="p-2 rounded-lg bg-zinc-900 text-indigo-400">
+                                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" d="M15.536 8.464a5 5 0 010 7.072m2.828-9.9a9 9 0 010 12.728M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z" />
+                                </svg>
+                            </div>
+                            <div>
+                                <div class="text-sm font-medium text-zinc-200">Incluir áudio do sistema/guia</div>
+                                <div class="text-xs text-zinc-500">Ative ao compartilhar abas com vídeo ou som</div>
+                            </div>
+                        </div>
+                        <input id="audio-toggle" type="checkbox" checked class="w-5 h-5 rounded accent-indigo-500 cursor-pointer">
+                    </label>
+
+                    <!-- Botão Principal de Iniciar / Parar -->
+                    <div class="pt-1 flex flex-col gap-3">
+                        <button id="btn-start-share" onclick="startSharing()" class="w-full py-3.5 px-5 rounded-xl bg-indigo-600 hover:bg-indigo-500 active:scale-[0.99] text-white font-semibold text-sm shadow-lg shadow-indigo-600/25 flex items-center justify-center gap-2 transition">
+                            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z" />
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                            </svg>
+                            Iniciar Transmissão
+                        </button>
+
+                        <button id="btn-stop-share" onclick="stopSharing()" class="hidden w-full py-3.5 px-5 rounded-xl bg-red-600/90 hover:bg-red-500 active:scale-[0.99] text-white font-semibold text-sm shadow-lg shadow-red-600/20 flex items-center justify-center gap-2 transition">
+                            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M9 10a1 1 0 011-1h4a1 1 0 011 1v4a1 1 0 01-1 1h-4a1 1 0 01-1-1v-4z" />
+                            </svg>
+                            Encerrar Transmissão
+                        </button>
+                    </div>
+
+                    <!-- Card com Código da Sala (Exibido ao iniciar) -->
+                    <div id="room-code-card" class="hidden pt-4 border-t border-zinc-800 space-y-4">
+                        <div class="flex items-center justify-between">
+                            <span class="text-xs font-semibold uppercase tracking-wider text-zinc-400">Código da Sala</span>
+                            <span id="host-status-badge" class="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-zinc-950 border border-zinc-800 text-xs font-medium text-zinc-300">
+                                <span class="relative flex h-2 w-2">
+                                    <span id="host-status-dot" class="h-2 w-2 rounded-full bg-amber-400"></span>
+                                </span>
+                                <span id="host-status-text">Aguardando espectadores...</span>
+                            </span>
+                        </div>
+
+                        <div class="flex items-center justify-between bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3.5">
+                            <span id="room-code-display" class="text-2xl sm:text-3xl font-mono font-bold tracking-[0.25em] text-indigo-400 select-all">--------</span>
+                            <button onclick="copyRoomCode()" class="p-2.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700/80 text-zinc-200 transition" title="Copiar Código">
+                                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
+                                </svg>
+                            </button>
+                        </div>
+
+                        <p class="text-xs leading-relaxed text-amber-300/90">Atenção: qualquer pessoa com este código ou link poderá assistir enquanto a transmissão estiver ativa. Compartilhe apenas com quem você confia.</p>
+
+                        <div class="grid grid-cols-2 gap-2.5">
+                            <button onclick="copyRoomCode()" class="py-2.5 px-3 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-100 text-xs font-semibold flex items-center justify-center gap-1.5 transition">
+                                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" d="M8 5H6a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2v-1M8 5a2 2 0 002 2h2a2 2 0 002-2M8 5a2 2 0 012-2h2a2 2 0 012 2m0 0h2a2 2 0 012 2v3m2 4H10m0 0l3-3m-3 3l3 3" />
+                                </svg>
+                                Copiar Código
+                            </button>
+                            <button onclick="copyShareLink()" class="py-2.5 px-3 rounded-xl bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/30 text-indigo-300 text-xs font-semibold flex items-center justify-center gap-1.5 transition">
+                                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
+                                </svg>
+                                Copiar Link Direto
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Coluna de Prévia da Tela (Host) -->
+                <div class="lg:col-span-7 bg-zinc-900/90 border border-zinc-800 rounded-2xl overflow-hidden shadow-xl flex flex-col">
+                    <div class="px-5 py-3.5 border-b border-zinc-800 flex items-center justify-between bg-zinc-900">
+                        <div class="flex items-center gap-2">
+                            <span class="w-2.5 h-2.5 rounded-full bg-zinc-700" id="preview-indicator"></span>
+                            <span class="text-xs font-semibold uppercase tracking-wider text-zinc-400">Prévia da sua transmissão</span>
+                        </div>
+                        <span id="host-viewer-count" class="text-xs font-medium text-zinc-500">0 conectado(s)</span>
+                    </div>
+
+                    <div class="relative aspect-video bg-zinc-950 flex items-center justify-center">
+                        <video id="host-preview-video" autoplay muted playsinline class="w-full h-full object-contain hidden"></video>
+                        <div id="host-preview-placeholder" class="text-center p-8 max-w-sm">
+                            <div class="w-16 h-16 mx-auto mb-4 rounded-2xl bg-zinc-900 border border-zinc-800 flex items-center justify-center text-zinc-600">
+                                <svg class="w-8 h-8" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
+                                </svg>
+                            </div>
+                            <p class="text-sm font-medium text-zinc-300">Nenhuma tela sendo transmitida</p>
+                            <p class="text-xs text-zinc-500 mt-1">Clique em "Iniciar Transmissão" para escolher a janela ou tela que deseja compartilhar.</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- ========================================== -->
+        <!-- MODO 2: ASSISTIR TELA (ESPECTADOR)         -->
+        <!-- ========================================== -->
+        <section id="panel-viewer" class="hidden w-full space-y-6">
+
+            <!-- Barra de Conexão -->
+            <div class="bg-zinc-900/90 border border-zinc-800 rounded-2xl p-5 sm:p-6 shadow-xl">
+                <form id="viewer-connect-form" onsubmit="event.preventDefault(); connectToHost();" class="flex flex-col sm:flex-row gap-3 items-stretch sm:items-end">
+                    <div class="flex-1 space-y-1.5">
+                        <label for="input-room-code" class="block text-xs font-semibold uppercase tracking-wider text-zinc-400">Código da Sala</label>
+                        <input id="input-room-code" type="text" maxlength="8" placeholder="Ex: A7K9M2" autocomplete="off"
+                            class="w-full rounded-xl bg-zinc-950 border border-zinc-800 px-4 py-3 text-base font-mono font-bold tracking-[0.2em] uppercase text-white placeholder:text-zinc-600 placeholder:font-sans placeholder:tracking-normal placeholder:font-normal focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition">
+                    </div>
+
+                    <div class="flex gap-2.5">
+                        <button id="btn-connect-viewer" type="submit" class="flex-1 sm:flex-none py-3 px-6 rounded-xl bg-indigo-600 hover:bg-indigo-500 active:scale-[0.99] text-white font-semibold text-sm shadow-lg shadow-indigo-600/25 flex items-center justify-center gap-2 transition">
+                            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
+                            </svg>
+                            Conectar à Tela
+                        </button>
+
+                        <button id="btn-disconnect-viewer" type="button" onclick="disconnectViewer()" class="hidden py-3 px-5 rounded-xl bg-zinc-800 hover:bg-red-600/90 text-zinc-200 hover:text-white font-semibold text-sm flex items-center justify-center gap-2 transition">
+                            Desconectar
+                        </button>
+                    </div>
+                </form>
+
+                <!-- Status da conexão do espectador -->
+                <div class="mt-4 pt-3.5 border-t border-zinc-800/80 flex items-center justify-between flex-wrap gap-2">
+                    <div class="flex items-center gap-2.5 text-sm">
+                        <span id="viewer-status-dot" class="w-2.5 h-2.5 rounded-full bg-zinc-600"></span>
+                        <span id="viewer-status-text" class="text-zinc-400">Digite o código da sala para assistir uma transmissão.</span>
+                    </div>
+                    <span id="viewer-room-label" class="hidden text-xs font-mono px-2.5 py-1 rounded-md bg-zinc-950 border border-zinc-800 text-indigo-400"></span>
+                </div>
+            </div>
+
+            <!-- Player de Vídeo do Espectador -->
+            <div class="bg-zinc-900/90 border border-zinc-800 rounded-2xl overflow-hidden shadow-2xl flex flex-col">
+                <div id="viewer-video-wrapper" class="relative aspect-video bg-zinc-950 flex items-center justify-center group">
+                    <video id="viewer-video" autoplay playsinline class="w-full h-full object-contain hidden"></video>
+
+                    <!-- Estado vazio / Aguardando -->
+                    <div id="viewer-placeholder" class="text-center p-8 max-w-md">
+                        <div class="w-16 h-16 mx-auto mb-4 rounded-2xl bg-zinc-900 border border-zinc-800 flex items-center justify-center text-zinc-600">
+                            <svg class="w-8 h-8" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
+                            </svg>
+                        </div>
+                        <p class="text-sm font-medium text-zinc-300">Player aguardando transmissão</p>
+                        <p class="text-xs text-zinc-500 mt-1">Assim que você se conectar a uma sala ativa, a tela aparecerá aqui em tempo real.</p>
+                    </div>
+                </div>
+
+                <!-- Barra de Controles do Player -->
+                <div class="px-4 sm:px-5 py-3.5 bg-zinc-900 border-t border-zinc-800 flex flex-wrap items-center justify-between gap-3">
+                    <!-- Volume / Mudo -->
+                    <div class="flex items-center gap-3">
+                        <button id="btn-mute" onclick="toggleMute()" class="p-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 transition" title="Silenciar / Ativar Som">
+                            <svg id="icon-volume-on" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M15.536 8.464a5 5 0 010 7.072m2.828-9.9a9 9 0 010 12.728M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z" />
+                            </svg>
+                            <svg id="icon-volume-off" class="w-4 h-4 hidden text-red-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z" />
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M17 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2" />
+                            </svg>
+                        </button>
+                        <input id="volume-slider" type="range" min="0" max="1" step="0.05" value="1" oninput="changeVolume(this.value)" class="w-24 sm:w-28 cursor-pointer">
+                    </div>
+
+                    <!-- Ações Direita: Print e Tela Cheia -->
+                    <div class="flex items-center gap-2">
+                        <button id="btn-screenshot" onclick="takeScreenshot()" class="py-2 px-3 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-semibold flex items-center gap-1.5 transition" title="Capturar Print em PNG">
+                            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z" />
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M15 13a3 3 0 11-6 0 3 3 0 016 0z" />
+                            </svg>
+                            Capturar Print
+                        </button>
+                        <button onclick="toggleFullscreen()" class="py-2 px-3 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-semibold flex items-center gap-1.5 transition" title="Tela Cheia">
+                            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4" />
+                            </svg>
+                            Tela Cheia
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <!-- Rodapé -->
+    <footer class="border-t border-zinc-900 py-5 text-center text-xs text-zinc-500">
+        <p>Telar Online • Sinalização via PeerJS Cloud e mídia por WebRTC ponto a ponto (ou TURN quando configurado). Este app não grava nem armazena o vídeo.</p>
+    </footer>
+
+    <!-- Lógica JavaScript -->
+    <script>
+        /**
+         * PeerJS Cloud faz a sinalização. STUN tenta criar a conexão direta.
+         * Em redes com NAT/firewall restritivo pode ser necessário adicionar
+         * um servidor TURN próprio, com credenciais válidas. Não coloque
+         * credenciais permanentes de TURN em um HTML público.
+         */
+        const PEER_CONFIG = {
+            debug: 2,
+            config: {
+                iceServers: [
+                    { urls: 'stun:stun.l.google.com:19302' },
+                    { urls: 'stun:stun1.l.google.com:19302' },
+                    { urls: 'stun:stun2.l.google.com:19302' }
+                    // Exemplo de configuração TURN (substitua por credenciais válidas):
+                    // { urls: 'turn:SEU_SERVIDOR:3478', username: 'USUARIO', credential: 'SENHA' }
+                ],
+                sdpSemantics: 'unified-plan'
+            }
+        };
+
+        // Prefixo para evitar colisões no servidor público do PeerJS
+        const ROOM_PREFIX = 'telaronline-br-';
+
+        // Estado global da aplicação
+        let hostPeer = null;
+        let localStream = null;
+        let currentRoomCode = null;
+        let activeCalls = new Map(); // Armazena chamadas ativas dos espectadores
+
+        let viewerPeer = null;
+        let viewerCall = null;
+        let viewerDataConn = null;
+
+        // Inicialização ao carregar a página
+        window.addEventListener('DOMContentLoaded', () => {
+            checkDisplayMediaSupport();
+            updatePublicHostingNotice();
+            checkUrlRoomParam();
+        });
+
+        /**
+         * Exibe uma notificação Toast amigável (substitui alert)
+         */
+        function showToast(message, type = 'info') {
+            const container = document.getElementById('toast-container');
+            const colors = {
+                info: 'bg-zinc-900 border-zinc-700 text-zinc-100',
+                success: 'bg-emerald-950/90 border-emerald-700/70 text-emerald-200',
+                error: 'bg-red-950/90 border-red-700/70 text-red-200',
+                warning: 'bg-amber-950/90 border-amber-700/70 text-amber-200'
+            };
+
+            const toast = document.createElement('div');
+            toast.className = `pointer-events-auto flex items-center gap-2.5 px-4 py-3 rounded-xl border shadow-2xl text-sm font-medium backdrop-blur-md transition-all duration-300 translate-y-2 opacity-0 ${colors[type] || colors.info}`;
+            toast.textContent = message;
+
+            container.appendChild(toast);
+            requestAnimationFrame(() => {
+                toast.classList.remove('translate-y-2', 'opacity-0');
+            });
+
+            setTimeout(() => {
+                toast.classList.add('opacity-0', 'translate-y-2');
+                setTimeout(() => toast.remove(), 300);
+            }, 3800);
+        }
+
+        /**
+         * Alterna entre o modo Host ("Transmitir Tela") e Espectador ("Assistir Tela")
+         */
+        function switchMode(mode) {
+            const panelHost = document.getElementById('panel-host');
+            const panelViewer = document.getElementById('panel-viewer');
+            const tabHost = document.getElementById('tab-host');
+            const tabViewer = document.getElementById('tab-viewer');
+
+            const activeClasses = ['bg-indigo-600', 'text-white', 'shadow-lg', 'shadow-indigo-600/20'];
+            const inactiveClasses = ['text-zinc-400', 'hover:text-zinc-200', 'hover:bg-zinc-800/50'];
+
+            if (mode === 'host') {
+                panelHost.classList.remove('hidden');
+                panelViewer.classList.add('hidden');
+                tabHost.classList.add(...activeClasses);
+                tabHost.classList.remove(...inactiveClasses);
+                tabViewer.classList.remove(...activeClasses);
+                tabViewer.classList.add(...inactiveClasses);
+            } else {
+                panelViewer.classList.remove('hidden');
+                panelHost.classList.add('hidden');
+                tabViewer.classList.add(...activeClasses);
+                tabViewer.classList.remove(...inactiveClasses);
+                tabHost.classList.remove(...activeClasses);
+                tabHost.classList.add(...inactiveClasses);
+            }
+        }
+
+        /**
+         * Detecta endereços que não podem ser usados como link público.
+         * A página precisa estar publicada em HTTPS para captura de tela e
+         * para que pessoas fora da rede local consigam abrir o mesmo app.
+         */
+        function isLocalOrPrivateHost(hostname) {
+            const host = (hostname || '').toLowerCase();
+            if (!host || host === 'localhost' || host === '::1' || host.endsWith('.localhost') || host.endsWith('.local')) return true;
+            if (/^127\./.test(host) || /^10\./.test(host) || /^192\.168\./.test(host)) return true;
+            const match172 = host.match(/^172\.(\d+)\./);
+            if (match172 && Number(match172[1]) >= 16 && Number(match172[1]) <= 31) return true;
+            return false;
+        }
+
+        function isPublicHttpsPage() {
+            return window.location.protocol === 'https:' &&
+                window.isSecureContext &&
+                !isLocalOrPrivateHost(window.location.hostname);
+        }
+
+        function updatePublicHostingNotice() {
+            const notice = document.getElementById('public-hosting-notice');
+            if (!notice) return;
+            if (isPublicHttpsPage()) {
+                notice.className = 'rounded-2xl bg-emerald-500/10 border border-emerald-500/30 p-4 text-sm text-emerald-100';
+                notice.innerHTML = '<strong class="block text-emerald-300 mb-1">Endereço HTTPS detectado</strong>O link direto usará este endereço. Mantenha esta página aberta enquanto estiver transmitindo.';
+            } else {
+                notice.className = 'rounded-2xl bg-amber-500/10 border border-amber-500/30 p-4 text-sm text-amber-100';
+                notice.innerHTML = '<strong class="block text-amber-300 mb-1">Este endereço ainda não é público</strong>Publique este arquivo em um endereço público com HTTPS. Um endereço <code>file://</code>, <code>localhost</code> ou da sua rede local não pode ser aberto por alguém de fora. Depois de publicar, abra o endereço hospedado, inicie a transmissão e use “Copiar Link Direto”.';
+            }
+        }
+
+        /**
+         * Verifica se o dispositivo/navegador suporta getDisplayMedia
+         */
+        function checkDisplayMediaSupport() {
+            const isSupported = !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia);
+            if (!isSupported) {
+                document.getElementById('host-unsupported-warning').classList.remove('hidden');
+                const btnStart = document.getElementById('btn-start-share');
+                btnStart.disabled = true;
+                btnStart.classList.add('opacity-50', 'cursor-not-allowed');
+            }
+        }
+
+        /**
+         * Verifica se a URL contém ?sala=CODIGO e preenche automaticamente
+         */
+        function checkUrlRoomParam() {
+            const params = new URLSearchParams(window.location.search);
+            const roomParam = params.get('sala');
+            if (roomParam) {
+                const cleanCode = roomParam.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+                if (cleanCode) {
+                    switchMode('viewer');
+                    const input = document.getElementById('input-room-code');
+                    input.value = cleanCode;
+                    const btn = document.getElementById('btn-connect-viewer');
+                    btn.classList.add('ring-2', 'ring-indigo-300', 'ring-offset-2', 'ring-offset-zinc-900');
+                    showToast(`Abrindo a sala ${cleanCode}...`, 'info');
+                    // Link direto já inicia a tentativa de conexão como espectador.
+                    window.setTimeout(() => connectToHost(), 350);
+                }
+            }
+        }
+
+        /**
+         * Gera um código alfanumérico curto de 6 caracteres (sem letras/números ambíguos)
+         */
+        function generateRoomCode() {
+            // 8 caracteres aleatórios usando crypto quando disponível.
+            const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // 32 caracteres
+            const bytes = new Uint8Array(8);
+            if (window.crypto && window.crypto.getRandomValues) {
+                window.crypto.getRandomValues(bytes);
+            } else {
+                for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+            }
+            return Array.from(bytes, byte => chars[byte & 31]).join('');
+        }
+
+        /**
+         * Retorna as constraints de vídeo baseadas na qualidade escolhida
+         */
+        function getQualityConstraints() {
+            const q = document.getElementById('quality-select').value;
+            const includeAudio = document.getElementById('audio-toggle').checked;
+
+            let video = { cursor: 'always' };
+            switch (q) {
+                case 'high':
+                    video = { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30, max: 30 } };
+                    break;
+                case 'smooth':
+                    video = { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60, max: 60 } };
+                    break;
+                case 'low':
+                    video = { width: { ideal: 854 }, height: { ideal: 480 }, frameRate: { ideal: 24, max: 24 } };
+                    break;
+                default: // balanced
+                    video = { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30, max: 30 } };
+            }
+
+            return {
+                video,
+                audio: includeAudio ? { echoCancellation: false, noiseSuppression: false, autoGainControl: false } : false
+            };
+        }
+
+        /**
+         * Inicia a captura de tela e cria a sala no PeerJS
+         */
+        async function startSharing() {
+            try {
+                if (typeof Peer === 'undefined') {
+                    showToast('A biblioteca de conexão não carregou. Verifique sua internet e recarregue a página.', 'error');
+                    return;
+                }
+                if (!window.isSecureContext || !navigator.mediaDevices?.getDisplayMedia) {
+                    showToast('A captura de tela exige um navegador compatível e uma página segura (HTTPS).', 'warning');
+                    return;
+                }
+                const constraints = getQualityConstraints();
+                localStream = await navigator.mediaDevices.getDisplayMedia(constraints);
+
+                // Se o usuário clicar em "Parar compartilhamento" na barra nativa do navegador
+                localStream.getVideoTracks()[0].addEventListener('ended', () => {
+                    stopSharing();
+                });
+
+                // Exibe prévia local
+                const previewVideo = document.getElementById('host-preview-video');
+                previewVideo.srcObject = localStream;
+                previewVideo.classList.remove('hidden');
+                document.getElementById('host-preview-placeholder').classList.add('hidden');
+                document.getElementById('preview-indicator').className = 'w-2.5 h-2.5 rounded-full bg-red-500 animate-pulse';
+
+                // Atualiza botões
+                document.getElementById('btn-start-share').classList.add('hidden');
+                document.getElementById('btn-stop-share').classList.remove('hidden');
+                document.getElementById('quality-select').disabled = true;
+                document.getElementById('audio-toggle').disabled = true;
+
+                // Inicializa Peer Host
+                createHostPeer();
+
+            } catch (err) {
+                console.error('Erro ao capturar tela:', err);
+                const msg = (err && err.message) ? err.message.toLowerCase() : '';
+                if (msg.includes('permissions policy') || msg.includes('display-capture')) {
+                    document.getElementById('host-policy-warning').classList.remove('hidden');
+                    showToast('O Preview bloqueia captura de tela. Baixe o index.html e abra no navegador.', 'warning');
+                } else if (err.name === 'NotAllowedError') {
+                    showToast('Permissão negada para capturar a tela.', 'warning');
+                } else {
+                    showToast('Não foi possível iniciar a captura de tela neste dispositivo.', 'error');
+                }
+            }
+        }
+
+        /**
+         * Permite baixar o próprio arquivo index.html para abrir fora do iframe
+         */
+        function downloadHtmlFile() {
+            const htmlContent = '<!DOCTYPE html>\n' + document.documentElement.outerHTML;
+            const blob = new Blob([htmlContent], { type: 'text/html;charset=utf-8' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = 'index.html';
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+            showToast('Download de index.html iniciado!', 'success');
+        }
+
+        /**
+         * Cria a instância PeerJS para o Host com código de 6 caracteres
+         */
+        function createHostPeer() {
+            if (typeof Peer === 'undefined') {
+                showToast('A biblioteca PeerJS não foi carregada. Verifique a conexão e recarregue a página.', 'error');
+                stopSharing();
+                return;
+            }
+            currentRoomCode = generateRoomCode();
+            const fullId = ROOM_PREFIX + currentRoomCode;
+
+            hostPeer = new Peer(fullId, PEER_CONFIG);
+
+            hostPeer.on('open', () => {
+                document.getElementById('room-code-display').textContent = currentRoomCode;
+                document.getElementById('room-code-card').classList.remove('hidden');
+                updateHostStatus();
+                updateGlobalStatus('Transmitindo', 'bg-red-500');
+                showToast(`Sala ${currentRoomCode} criada! Compartilhe o código ou o link.`, 'success');
+            });
+
+            // Quando um espectador abre uma conexão de dados (handshaking para pedir o stream)
+            hostPeer.on('connection', (conn) => {
+                conn.on('open', () => {
+                    if (!localStream) {
+                        conn.close();
+                        return;
+                    }
+                    // Liga de volta enviando o stream de vídeo/áudio da tela
+                    const call = hostPeer.call(conn.peer, localStream);
+                    activeCalls.set(conn.peer, { call, conn });
+                    updateHostStatus();
+
+                    conn.on('close', () => removeViewer(conn.peer));
+                    conn.on('error', () => removeViewer(conn.peer));
+                    if (call) {
+                        call.on('close', () => removeViewer(conn.peer));
+                        call.on('error', () => removeViewer(conn.peer));
+                    }
+                });
+            });
+
+            hostPeer.on('error', (err) => {
+                console.error('Erro no PeerJS (Host):', err);
+                if (err.type === 'unavailable-id') {
+                    // Código já em uso: gera outro automaticamente
+                    hostPeer.destroy();
+                    createHostPeer();
+                } else {
+                    const details = err && err.type ? ` (${err.type})` : '';
+                    showToast(`Falha ao registrar a sala no servidor de sinalização${details}. Verifique a conexão e tente novamente.`, 'error');
+                    if (localStream && (!hostPeer || hostPeer.destroyed)) stopSharing();
+                }
+            });
+        }
+
+        function removeViewer(peerId) {
+            if (activeCalls.has(peerId)) {
+                activeCalls.delete(peerId);
+                updateHostStatus();
+            }
+        }
+
+        function updateHostStatus() {
+            const count = activeCalls.size;
+            const statusText = document.getElementById('host-status-text');
+            const statusDot = document.getElementById('host-status-dot');
+            const viewerCountLabel = document.getElementById('host-viewer-count');
+
+            viewerCountLabel.textContent = `${count} conectado(s)`;
+
+            if (count === 0) {
+                statusText.textContent = 'Aguardando espectadores...';
+                statusDot.className = 'h-2 w-2 rounded-full bg-amber-400';
+            } else {
+                statusText.textContent = `Ao vivo • ${count} conectado(s)`;
+                statusDot.className = 'relative h-2 w-2 rounded-full bg-red-500 live-dot';
+            }
+        }
+
+        /**
+         * Encerra a transmissão e limpa todos os recursos
+         */
+        function stopSharing() {
+            // Avisa espectadores e fecha chamadas
+            activeCalls.forEach(({ call, conn }) => {
+                try {
+                    if (conn && conn.open) conn.send({ type: 'stream-ended' });
+                    if (call) call.close();
+                    if (conn) conn.close();
+                } catch (e) {}
+            });
+            activeCalls.clear();
+
+            if (localStream) {
+                localStream.getTracks().forEach(track => track.stop());
+                localStream = null;
+            }
+
+            if (hostPeer) {
+                hostPeer.destroy();
+                hostPeer = null;
+            }
+
+            // Reseta UI
+            const previewVideo = document.getElementById('host-preview-video');
+            previewVideo.srcObject = null;
+            previewVideo.classList.add('hidden');
+            document.getElementById('host-preview-placeholder').classList.remove('hidden');
+            document.getElementById('preview-indicator').className = 'w-2.5 h-2.5 rounded-full bg-zinc-700';
+
+            document.getElementById('btn-start-share').classList.remove('hidden');
+            document.getElementById('btn-stop-share').classList.add('hidden');
+            document.getElementById('room-code-card').classList.add('hidden');
+            document.getElementById('quality-select').disabled = false;
+            document.getElementById('audio-toggle').disabled = false;
+            document.getElementById('host-viewer-count').textContent = '0 conectado(s)';
+
+            updateGlobalStatus('Pronto para conectar', 'bg-emerald-500');
+            showToast('Transmissão encerrada.', 'info');
+        }
+
+        /**
+         * Copia texto para a área de transferência (compatível com iFrames)
+         */
+        function copyToClipboard(text, successMsg) {
+            const tempInput = document.createElement('textarea');
+            tempInput.value = text;
+            tempInput.style.position = 'fixed';
+            tempInput.style.opacity = '0';
+            document.body.appendChild(tempInput);
+            tempInput.select();
+            try {
+                document.execCommand('copy');
+                showToast(successMsg, 'success');
+            } catch (err) {
+                showToast('Não foi possível copiar automaticamente.', 'error');
+            }
+            document.body.removeChild(tempInput);
+        }
+
+        function copyRoomCode() {
+            if (!currentRoomCode) return;
+            copyToClipboard(currentRoomCode, `Código ${currentRoomCode} copiado!`);
+        }
+
+        function copyShareLink() {
+            if (!currentRoomCode) {
+                showToast('Inicie a transmissão antes de copiar o link.', 'warning');
+                return;
+            }
+            if (!isPublicHttpsPage()) {
+                showToast('Este endereço não é público. Publique o Telar Online em HTTPS e copie o link a partir da página hospedada.', 'warning');
+                return;
+            }
+            const url = new URL(window.location.href);
+            url.searchParams.set('sala', currentRoomCode);
+            copyToClipboard(url.toString(), 'Link direto copiado!');
+        }
+
+        /* ========================================== */
+        /* FUNÇÕES DO ESPECTADOR (VIEWER)             */
+        /* ========================================== */
+
+        function setViewerStatus(text, colorClass) {
+            document.getElementById('viewer-status-text').textContent = text;
+            document.getElementById('viewer-status-dot').className = `w-2.5 h-2.5 rounded-full ${colorClass}`;
+        }
+
+        function connectToHost() {
+            const input = document.getElementById('input-room-code');
+            const code = input.value.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+
+            if (!code || code.length < 4) {
+                showToast('Digite um código de sala válido.', 'warning');
+                input.focus();
+                return;
+            }
+
+            // Limpa conexão anterior se houver
+            disconnectViewer(true);
+
+            setViewerStatus(`Conectando à sala ${code}...`, 'bg-amber-400 animate-pulse');
+            document.getElementById('btn-connect-viewer').classList.add('hidden');
+            document.getElementById('btn-disconnect-viewer').classList.remove('hidden');
+            input.disabled = true;
+
+            if (typeof Peer === 'undefined') {
+                setViewerStatus('Biblioteca de conexão indisponível. Recarregue a página.', 'bg-red-500');
+                showToast('A biblioteca PeerJS não carregou. Verifique sua internet.', 'error');
+                disconnectViewer(true);
+                return;
+            }
+
+            viewerPeer = new Peer(PEER_CONFIG);
+            const targetId = ROOM_PREFIX + code;
+
+            // Registra o evento de mídia antes de abrir o canal de dados.
+            viewerPeer.on('call', (call) => {
+                viewerCall = call;
+                call.answer(); // Recebe somente a transmissão do anfitrião.
+
+                call.on('stream', (remoteStream) => {
+                    const video = document.getElementById('viewer-video');
+                    video.srcObject = remoteStream;
+                    video.classList.remove('hidden');
+                    document.getElementById('viewer-placeholder').classList.add('hidden');
+
+                    const roomLabel = document.getElementById('viewer-room-label');
+                    roomLabel.textContent = `SALA: ${code}`;
+                    roomLabel.classList.remove('hidden');
+
+                    setViewerStatus('Conectado • Assistindo ao vivo', 'bg-emerald-500');
+                    updateGlobalStatus('Assistindo', 'bg-emerald-500');
+                    video.play().catch(() => {
+                        showToast('Toque no vídeo para iniciar a reprodução neste navegador.', 'info');
+                    });
+                    showToast(`Conectado à sala ${code}!`, 'success');
+                });
+
+                call.on('close', () => {
+                    setViewerStatus('Transmissão encerrada.', 'bg-zinc-600');
+                    disconnectViewer(true);
+                });
+
+                call.on('error', (err) => {
+                    console.error('Erro na chamada de mídia:', err);
+                    setViewerStatus('Erro ao receber o vídeo. A rede pode exigir um servidor TURN.', 'bg-red-500');
+                    disconnectViewer(true);
+                });
+            });
+
+            viewerPeer.on('open', () => {
+                // Abre canal de dados com o host; o host responde enviando o vídeo.
+                viewerDataConn = viewerPeer.connect(targetId, { reliable: true });
+
+                viewerDataConn.on('error', (err) => {
+                    console.error('Erro no canal de dados:', err);
+                    setViewerStatus('Não foi possível abrir o canal da sala.', 'bg-red-500');
+                    disconnectViewer(true);
+                });
+
+                viewerDataConn.on('data', (data) => {
+                    if (data && data.type === 'stream-ended') {
+                        showToast('A transmissão foi encerrada pelo anfitrião.', 'info');
+                        disconnectViewer();
+                        setViewerStatus('Transmissão encerrada pelo anfitrião.', 'bg-zinc-600');
+                    }
+                });
+
+                viewerDataConn.on('close', () => {
+                    if (viewerPeer) {
+                        setViewerStatus('Conexão com a sala encerrada.', 'bg-zinc-600');
+                        disconnectViewer(true);
+                    }
+                });
+
+            });
+
+            viewerPeer.on('error', (err) => {
+                console.error('Erro no PeerJS (Viewer):', err);
+                if (err.type === 'peer-unavailable') {
+                    setViewerStatus('Sala não encontrada ou transmissão já encerrada. Confirme se o anfitrião continua transmitindo.', 'bg-red-500');
+                    showToast('Não encontramos essa sala. Confira o link e tente novamente.', 'error');
+                } else {
+                    setViewerStatus('Erro ao conectar à sala. Tente novamente.', 'bg-red-500');
+                    showToast('Falha na conexão WebRTC.', 'error');
+                }
+                disconnectViewer(true);
+            });
+        }
+
+        function disconnectViewer(keepStatus = false) {
+            if (viewerCall) {
+                try { viewerCall.close(); } catch (e) {}
+                viewerCall = null;
+            }
+            if (viewerDataConn) {
+                try { viewerDataConn.close(); } catch (e) {}
+                viewerDataConn = null;
+            }
+            if (viewerPeer) {
+                try { viewerPeer.destroy(); } catch (e) {}
+                viewerPeer = null;
+            }
+
+            const video = document.getElementById('viewer-video');
+            video.srcObject = null;
+            video.classList.add('hidden');
+            document.getElementById('viewer-placeholder').classList.remove('hidden');
+            document.getElementById('viewer-room-label').classList.add('hidden');
+
+            document.getElementById('btn-connect-viewer').classList.remove('hidden');
+            document.getElementById('btn-disconnect-viewer').classList.add('hidden');
+            document.getElementById('input-room-code').disabled = false;
+
+            if (!keepStatus) {
+                setViewerStatus('Desconectado.', 'bg-zinc-600');
+            }
+            updateGlobalStatus('Pronto para conectar', 'bg-emerald-500');
+        }
+
+        function toggleMute() {
+            const video = document.getElementById('viewer-video');
+            video.muted = !video.muted;
+            document.getElementById('icon-volume-on').classList.toggle('hidden', video.muted);
+            document.getElementById('icon-volume-off').classList.toggle('hidden', !video.muted);
+        }
+
+        function changeVolume(val) {
+            const video = document.getElementById('viewer-video');
+            video.volume = parseFloat(val);
+            if (video.volume === 0) {
+                video.muted = true;
+            } else if (video.muted) {
+                video.muted = false;
+            }
+            document.getElementById('icon-volume-on').classList.toggle('hidden', video.muted);
+            document.getElementById('icon-volume-off').classList.toggle('hidden', !video.muted);
+        }
+
+        function toggleFullscreen() {
+            const wrapper = document.getElementById('viewer-video-wrapper');
+            if (!document.fullscreenElement) {
+                if (wrapper.requestFullscreen) {
+                    wrapper.requestFullscreen();
+                } else if (wrapper.webkitRequestFullscreen) {
+                    wrapper.webkitRequestFullscreen();
+                }
+            } else {
+                if (document.exitFullscreen) {
+                    document.exitFullscreen();
+                }
+            }
+        }
+
+        function takeScreenshot() {
+            const video = document.getElementById('viewer-video');
+            if (!video.srcObject || video.readyState < 2) {
+                showToast('Nenhuma transmissão ativa para capturar print.', 'warning');
+                return;
+            }
+
+            const canvas = document.createElement('canvas');
+            canvas.width = video.videoWidth;
+            canvas.height = video.videoHeight;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+            const link = document.createElement('a');
+            const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+            link.download = `telar-online-print-${timestamp}.png`;
+            link.href = canvas.toDataURL('image/png');
+            link.click();
+
+            showToast('Print salvo em PNG com sucesso!', 'success');
+        }
